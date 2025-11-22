@@ -11,6 +11,7 @@
       - [自动安装](#自动安装)
       - [手动安装](#手动安装)
     - [3. 环境设置](#3-环境设置)
+      - [快速设置本地 LLM（推荐）](#快速设置本地-llm推荐)
     - [4. 运行程序](#4-运行程序)
       - [自动运行](#自动运行)
       - [手动运行](#手动运行)
@@ -88,14 +89,58 @@ git clone https://github.com/liuzhao1225/YouDub-webui.git
 ### 3. 环境设置
 在运行前，请配置环境变量：
 
-- **环境变量配置**：将 `.env.example` 改名为 `.env` 并填入以下环境变量：
-  - `OPENAI_API_KEY`: OpenAI API 密钥，格式通常为 `sk-xxx`。
-  - `MODEL_NAME`: 模型名称，如 'gpt-4' 或 'gpt-3.5-turbo'。
-  - `OPENAI_API_BASE`: OpenAI API 基础 URL，如果使用自己部署的模型，请填入。
-  - `HF_TOKEN`: Hugging Face token，用于 speaker diarization 功能。
-  - `HF_ENDPOINT`: 如果从 `huggingface` 下载模型时出错，可以添加此环境变量。
-  - `APPID` 和 `ACCESS_TOKEN`: 火山引擎 TTS 所需的凭据。
-  - `BILI_BASE64`: Bilibili API 所需的凭据。获取方法请参考 [bilibili-toolman 准备凭据](https://github.com/mos9527/bilibili-toolman?tab=readme-ov-file#%E5%87%86%E5%A4%87%E5%87%AD%E6%8D%AE)。
+- **环境变量配置**：创建 `.env` 文件并填入以下环境变量：
+  - `OPENAI_API_KEY`: API 密钥
+  - `MODEL_NAME`: 模型名称（如 'gpt-4'、'gpt-3.5-turbo'、'qwen2:7b' 等）
+  - `OPENAI_API_BASE`: API 基础 URL（支持 OpenAI、本地模型、国内大模型等）
+  - `HF_TOKEN`: Hugging Face token，用于 speaker diarization 功能
+  - `HF_ENDPOINT`: Hugging Face 镜像地址（国内用户推荐使用 `https://hf-mirror.com`）
+  - `APPID` 和 `ACCESS_TOKEN`: 火山引擎 TTS 所需的凭据
+  - `BILI_BASE64`: Bilibili API 所需的凭据。获取方法请参考 [bilibili-toolman 准备凭据](https://github.com/mos9527/bilibili-toolman?tab=readme-ov-file#%E5%87%86%E5%A4%87%E5%87%AD%E6%8D%AE)
+
+#### 快速设置本地 LLM（推荐）
+为了降低成本并提高隐私性，我们推荐使用本地部署的 LLM：
+
+**Linux/macOS 用户：**
+```bash
+./setup_local_llm.sh
+```
+
+**Windows 用户：**
+```bash
+setup_local_llm.bat
+```
+
+以上脚本将自动：
+1. 安装 Ollama（最简单的本地 LLM 方案）
+2. 下载推荐的中文模型（Qwen2-7B）
+3. 配置 `.env` 文件
+4. 测试配置是否正确
+
+**手动配置示例：**
+
+使用 OpenAI 官方 API：
+```bash
+OPENAI_API_KEY=sk-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
+MODEL_NAME=gpt-4
+OPENAI_API_BASE=https://api.openai.com/v1
+```
+
+使用本地 Ollama：
+```bash
+OPENAI_API_KEY=ollama
+MODEL_NAME=qwen2:7b
+OPENAI_API_BASE=http://localhost:11434/v1
+```
+
+使用国内 API（如 DeepSeek）：
+```bash
+OPENAI_API_KEY=your-deepseek-api-key
+MODEL_NAME=deepseek-chat
+OPENAI_API_BASE=https://api.deepseek.com/v1
+```
+
+更多配置选项和详细说明，请查看 [`LLM_CONFIG_GUIDE.md`](LLM_CONFIG_GUIDE.md)
 
 ### 4. 运行程序
 选择以下任一方式运行程序：
@@ -195,7 +240,20 @@ git clone https://github.com/liuzhao1225/YouDub-webui.git
 我们的 AI 语音识别功能现在基于 [WhisperX](https://github.com/m-bain/whisperX) 实现。WhisperX 是一个高效的语音识别系统，建立在 OpenAI 开发的 Whisper 系统之上。它不仅能够精确地将语音转换为文本，还能自动对齐时间，并识别每句话的说话人物。这种先进的处理方式不仅提高了处理速度和准确度，还为用户提供了更丰富的信息，例如说话者的识别。
 
 ### 大型语言模型翻译
-我们的翻译功能继续使用 OpenAI API 提供的各种模型，包括官方的 GPT 模型。同时，我们也在利用诸如 [api-for-open-llm](https://github.com/xusenlinzy/api-for-open-llm) 这样的项目，这使我们能够更灵活地整合和利用不同的大型语言模型进行翻译工作，确保翻译质量和效率。
+`YouDub-webui` 支持多种 LLM API 和本地部署模型：
+
+- **OpenAI 官方 API**：支持 GPT-4、GPT-3.5-turbo 等模型
+- **国内大模型 API**：支持通义千问、智谱 AI、月之暗面 Kimi、DeepSeek 等
+- **本地部署模型**：支持 Ollama、vLLM、LM Studio、Xinference 等方案
+- **多模型聚合**：支持 One API / New API 等多模型管理平台
+
+通过标准的 OpenAI API 接口，您可以灵活选择任何兼容的 LLM 服务。我们特别推荐使用 [Ollama](https://ollama.com/) 部署本地模型（如 Qwen2-7B），这样可以：
+- 完全免费使用
+- 保护数据隐私
+- 无需担心 API 调用限制
+- 获得优秀的中文翻译质量
+
+详细配置方法请查看 [`LLM_CONFIG_GUIDE.md`](LLM_CONFIG_GUIDE.md)
 
 ### AI 声音克隆
 在声音克隆方面，我们已经转向使用 [Coqui AI TTS](https://github.com/coqui-ai/TTS)。同时，对于单一说话人的情况，我们采用了火山引擎进行 TTS，以获得更优质的音质。火山引擎的高级技术能够生成极其自然且流畅的语音，适用于各种应用场景，提升了最终产品的整体质量。
