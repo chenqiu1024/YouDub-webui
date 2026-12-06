@@ -130,10 +130,13 @@ def run_steps(folder, steps, args):
     timings = {}
 
     def timed(name, fn, *a, **k):
+        from youdub.workdir import record, step_done
         t = time.time()
         fn(*a, **k)
         timings[name] = round(time.time() - t, 1)
         logger.info(f'==== {name} 完成（{timings[name]}s）：{folder}')
+        if step_done(folder, name):     # 进度记录写进视频目录的 youdub_status.json
+            record(folder, name, timings[name], **{x: y for x, y in k.items() if isinstance(y, (str, int, float, bool))})
 
     if 'separate' in steps:
         from youdub.step010_demucs_vr import separate_all_audio_under_folder
@@ -164,7 +167,8 @@ def run_steps(folder, steps, args):
     if 'synthesize' in steps:
         from youdub.step050_synthesize_video import synthesize_all_video_under_folder
         timed('synthesize', synthesize_all_video_under_folder, folder, subtitles=not args.no_subtitles,
-              speed_up=args.speed_up, fps=args.fps, resolution=args.resolution)
+              speed_up=args.speed_up, fps=args.fps, resolution=args.resolution,
+              bilingual=None if args.subtitle_lang is None else args.subtitle_lang == 'bilingual')
     if 'info' in steps:
         from youdub.step060_genrate_info import generate_all_info_under_folder
         timed('info', generate_all_info_under_folder, folder)
@@ -198,6 +202,8 @@ def main():
     ap.add_argument('--max_speakers', type=int)
     ap.add_argument('--target_language', default='简体中文')
     ap.add_argument('--no_subtitles', action='store_true')
+    ap.add_argument('--subtitle_lang', choices=['bilingual', 'zh'],
+                    help='硬字幕语言：bilingual 中英双语，zh 只有中文；不指定则按字幕样式（默认双语）')
     ap.add_argument('--speed_up', type=float, default=1.05)
     ap.add_argument('--fps', type=int, default=30)
     args = ap.parse_args()

@@ -133,7 +133,19 @@ python run.py --url <链接> --no_review --upload
 
 继续时如果检测到 SRT 有改动，会自动重建 `translation.json`，并删除旧的配音和成片让它们重做；成片出来后再改字幕，再运行一次 `--resume` 即可。中文 SRT 里可以改文字、时间，也可以拆分或合并条目。
 
-步骤：download, separate, transcribe, translate, tts, synthesize, info, upload。每一步都会跳过已有的结果。视频旁边如果有 yt-dlp 生成的同名 `.info.json` 和 `.jpg`，会沿用其中的标题、作者和封面。运行 `python run.py -h` 查看全部参数。
+步骤：download, separate, transcribe, translate, tts, synthesize, info, upload。每一步都会跳过已有的结果。视频旁边如果有 yt-dlp 生成的同名 `.info.json` 和 `.jpg`，会沿用其中的标题、作者和封面。成片默认烧录中英双语硬字幕（中文在上，英文原文小字在下），只要中文加 `--subtitle_lang zh`，不要字幕加 `--no_subtitles`。运行 `python run.py -h` 查看全部参数。
+
+#### 字幕编辑器（网页）
+
+```shell
+python subtitle_editor.py            # 浏览器打开 http://127.0.0.1:7861
+```
+
+载入一条视频的工作目录（至少跑完翻译）后，可以在表格里逐条修改中英文和时间，右侧实时预览字幕烧进画面的效果，并可视化调整字体、字号、颜色、描边、阴影、底框、位置、宽度、行距和中英文间距。“保存”把字幕写回 `translation.json` 和两个 SRT，样式写进该目录的 `subtitle_style.json`（“设为默认样式”则写到项目根目录，对所有视频生效）；“生成成片”在后台运行 `run.py --folder <目录> --resume`。改了中文或时间只会重新合成改过的那几句配音；只改英文或样式只重新合成视频。
+
+#### 工作目录约定
+
+每条视频的输入、中间产物、字幕样式和进度记录都放在同一个目录 `<root>/<作者>/<日期> <标题>/` 里，各步骤只通过这里的文件交接，因此可以从任意一步接着跑。某一步是否完成以产物文件是否存在为准，`youdub_status.json` 记录每一步的完成时间、耗时和参数。文件清单见 `youdub/workdir.py`。
 
 ### 4. 运行程序
 选择以下任一方式运行程序：

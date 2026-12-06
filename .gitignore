@@ -174,3 +174,4 @@ third_party/
 pretrained_models/
 videos_test/
 cosyvoice_server.log
+/subtitle_style.json
