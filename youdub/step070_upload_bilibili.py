@@ -2,14 +2,20 @@ import subprocess
 import time
 import json
 import os
-from bilibili_toolman.bilisession.web import BiliSession
-from bilibili_toolman.bilisession.common.submission import Submission
+try:
+    from bilibili_toolman.bilisession.web import BiliSession
+    from bilibili_toolman.bilisession.common.submission import Submission
+except ImportError:  # bilibili_toolman 已从 PyPI 和 GitHub 下架，缺失时只禁用上传功能
+    BiliSession = None
+    Submission = None
 from dotenv import load_dotenv
 from loguru import logger
 # Load environment variables
 load_dotenv()
 
 def bili_login():
+    if BiliSession is None:
+        raise Exception('未安装 bilibili_toolman，上传B站功能不可用。')
 
     SESSDATA = os.getenv('BILI_SESSDATA')
     BILI_JCT = os.getenv('BILI_BILI_JCT')

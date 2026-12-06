@@ -1,0 +1,31 @@
+# macOS (Apple Silicon) / Python 3.11 依赖，已在 M4 上验证可安装与导入
+# 安装: uv venv --python 3.11 .venv && uv pip install --python .venv/bin/python -r requirements-mac.txt
+# demucs 需单独装（上游 torchaudio<2.1 限制与 torch 2.5 冲突，用 --no-deps 跳过）:
+#   uv pip install --python .venv/bin/python --no-deps "demucs @ git+https://github.com/facebookresearch/demucs"
+# bilibili_toolman 已从 PyPI/GitHub 下架，未包含，上传B站功能暂不可用
+torch==2.5.1
+torchaudio==2.5.1
+torchvision==0.20.1
+gradio>=4.44,<5
+loguru
+yt-dlp
+dora-search
+einops
+julius>=0.2.3
+lameenc>=1.2
+openunmix
+pyyaml
+tqdm
+scipy
+librosa
+whisperx==3.3.1
+python-dotenv
+openai
+audiostretchy
+coqui-tts>=0.24,<0.26
+transformers>=4.43,<4.47
+numpy<2
+six
+opencc-python-reimplemented
+requests
+pillow
