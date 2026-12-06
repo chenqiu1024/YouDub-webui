@@ -310,6 +310,9 @@ def _translate(summary, transcript, target_language='简体中文'):
     return full_translation
 
 def translate(folder, target_language='简体中文'):
+    if os.getenv('TRANSLATION_BACKEND', '').lower() == 'codex':
+        from .step031_translation_codex import translate as codex_translate
+        return codex_translate(folder, target_language)
     if os.path.exists(os.path.join(folder, 'translation.json')):
         logger.info(f'Translation already exists in {folder}')
         return True
