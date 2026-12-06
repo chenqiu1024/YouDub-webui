@@ -115,6 +115,22 @@ uv pip install --python .venv-cosyvoice/bin/python -r requirements-cosyvoice-mac
 
 在 M4 上用 CPU 合成，速度约为实时的 1/1.8（1 秒语音约需 1.8 秒）。
 
+### 3.2 命令行：处理本地视频、只跑部分步骤
+
+`run.py` 可以直接处理已经下载好的视频，可以任选步骤，默认不上传 B 站：
+
+```bash
+# 处理本地视频（跳过下载，不上传）
+python run.py --input ~/Downloads/talk.mp4
+# 只做到翻译，检查译文后再继续
+python run.py --input ~/Downloads/talk.mp4 --steps separate,transcribe,translate
+python run.py --folder "videos/local/20261205 talk" --steps tts,synthesize,info
+# 在线链接全流程并上传
+python run.py --url <链接> --upload
+```
+
+步骤：download, separate, transcribe, translate, tts, synthesize, info, upload。每一步都会跳过已有的结果。视频旁边如果有 yt-dlp 生成的同名 `.info.json` 和 `.jpg`，会沿用其中的标题、作者和封面。运行 `python run.py -h` 查看全部参数。
+
 ### 4. 运行程序
 选择以下任一方式运行程序：
 

@@ -9,6 +9,12 @@ def resize_thumbnail(folder, size=(1280, 960)):
         image_path = os.path.join(folder, f'download{suffix}')
         if os.path.exists(image_path):
             break
+    else:
+        # 本地视频没有封面：从视频第 5 秒截一帧
+        import subprocess
+        image_path = os.path.join(folder, 'download.jpg')
+        subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-ss', '5',
+                        '-i', os.path.join(folder, 'download.mp4'), '-frames:v', '1', image_path, '-y'])
     with Image.open(image_path) as img:
         # Calculate the ratio and the size to maintain aspect ratio
         img_ratio = img.width / img.height
