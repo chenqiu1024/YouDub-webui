@@ -115,19 +115,23 @@ uv pip install --python .venv-cosyvoice/bin/python -r requirements-cosyvoice-mac
 
 在 M4 上用 CPU 合成，速度约为实时的 1/1.8（1 秒语音约需 1.8 秒）。
 
-### 3.2 命令行：处理本地视频、只跑部分步骤
+### 3.2 命令行：处理本地视频、只跑部分步骤、翻译后人工审校
 
-`run.py` 可以直接处理已经下载好的视频，可以任选步骤，默认不上传 B 站：
+`run.py` 可以直接处理已经下载好的视频，可以任选步骤，默认不上传 B 站。默认在翻译之后暂停，把字幕导出成 SRT 供人工修改，改好后用 `--resume` 继续：
 
 ```bash
-# 处理本地视频（跳过下载，不上传）
+# 1. 处理本地视频，翻译完后暂停
 python run.py --input ~/Downloads/talk.mp4
-# 只做到翻译，检查译文后再继续
-python run.py --input ~/Downloads/talk.mp4 --steps separate,transcribe,translate
-python run.py --folder "videos/local/20261205 talk" --steps tts,synthesize,info
+# 2. 编辑视频目录里的 subtitles_zh.srt（中文，配音和成片以它为准）、subtitles_en.srt（英文原文）、summary.json（标题简介）
+# 3. 继续：配音、合成视频、生成投稿信息
+python run.py --folder "videos/local/20261206 talk" --resume
+# 不暂停，一口气跑完
+python run.py --input ~/Downloads/talk.mp4 --no_review
 # 在线链接全流程并上传
-python run.py --url <链接> --upload
+python run.py --url <链接> --no_review --upload
 ```
+
+继续时如果检测到 SRT 有改动，会自动重建 `translation.json`，并删除旧的配音和成片让它们重做；成片出来后再改字幕，再运行一次 `--resume` 即可。中文 SRT 里可以改文字、时间，也可以拆分或合并条目。
 
 步骤：download, separate, transcribe, translate, tts, synthesize, info, upload。每一步都会跳过已有的结果。视频旁边如果有 yt-dlp 生成的同名 `.info.json` 和 `.jpg`，会沿用其中的标题、作者和封面。运行 `python run.py -h` 查看全部参数。
 

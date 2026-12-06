@@ -2,14 +2,20 @@
 """YouDub 命令行入口：处理本地视频或在线链接，可任选要运行的步骤，默认不上传 B 站。
 
 示例：
-    # 处理一个已经下载好的视频（跳过下载，不上传）
+    # 处理一个已经下载好的视频（跳过下载，不上传）。默认在翻译后暂停，
+    # 导出 subtitles_zh.srt / subtitles_en.srt / summary.json 供人工修改
     python run.py --input ~/Downloads/talk.mp4
+
+    # 改好字幕后继续：配音、合成、生成投稿信息（会自动读入改过的字幕）
+    python run.py --folder "videos/local/20261206 talk" --resume
+
+    # 不暂停，一口气跑完
+    python run.py --input ~/Downloads/talk.mp4 --no_review
 
     # 只跑到翻译为止，先检查译文
     python run.py --input ~/Downloads/talk.mp4 --steps separate,transcribe,translate
 
-    # 改完 translation.json 后，只重新配音和合成（需先删除旧的 wavs/、audio_combined.wav、video.mp4）
-    python run.py --folder "videos/local/talk" --steps tts,synthesize
+    # 成片出来后又改了字幕：再 --resume 一次即可，旧的配音和成片会自动删除重做
 
     # 在线链接：下载 + 全流程，最后上传 B 站
     python run.py --url https://www.ted.com/talks/xxx --steps all --upload
@@ -140,7 +146,18 @@ def run_steps(folder, steps, args):
               min_speakers=args.min_speakers, max_speakers=args.max_speakers)
     if 'translate' in steps:
         from youdub.step030_translation import translate_all_transcript_under_folder
+        from youdub.step035_subtitle_review import export_all_under_folder
         timed('translate', translate_all_transcript_under_folder, folder, target_language=args.target_language)
+        export_all_under_folder(folder)
+        later = [s for s in steps if ALL_STEPS.index(s) > ALL_STEPS.index('translate')]
+        if later and not args.no_review:
+            timings['paused'] = True
+            return timings
+    if any(s in steps for s in ('tts', 'synthesize')):
+        # 继续流程前读入人工修改过的字幕；有改动时会删除旧的配音和成片
+        from youdub.step035_subtitle_review import export_all_under_folder, import_all_under_folder
+        export_all_under_folder(folder)
+        import_all_under_folder(folder)
     if 'tts' in steps:
         from youdub.step040_tts import generate_all_wavs_under_folder
         timed('tts', generate_all_wavs_under_folder, folder, force_bytedance=False)
@@ -167,6 +184,8 @@ def main():
     ap.add_argument('--root', default='videos', help='工作根目录，默认 videos')
     ap.add_argument('--steps', default='all', help=f'逗号分隔，默认 all（不含 upload）。可选：{",".join(ALL_STEPS)}')
     ap.add_argument('--upload', action='store_true', help='处理完后上传 B 站')
+    ap.add_argument('--no_review', action='store_true', help='翻译后不暂停，直接继续配音和合成')
+    ap.add_argument('--resume', action='store_true', help='审校完字幕后继续：等同 --steps tts,synthesize,info')
     ap.add_argument('--num_videos', type=int, default=5, help='链接为播放列表时最多下载几个')
     ap.add_argument('--resolution', default='1080p')
     ap.add_argument('--device', default='auto')
@@ -185,6 +204,8 @@ def main():
 
     if not (args.input or args.folder or args.url):
         ap.error('请至少指定 --input、--folder 或 --url 之一')
+    if args.resume:
+        args.steps = 'tts,synthesize,info'
     steps = parse_steps(args.steps, args.upload)
     if not args.url and 'download' in steps:
         steps.remove('download')
@@ -210,6 +231,17 @@ def main():
             logger.warning(f'跳过（没有 download.mp4）：{folder}')
             continue
         results[folder] = run_steps(folder, steps, args)
+    paused = [f for f, t in results.items() if t.pop('paused', False)]
+    if paused:
+        print('\n已在翻译后暂停。请检查并修改以下文件（用任意文本编辑器或字幕软件）：')
+        for f in paused:
+            print(f'  {os.path.join(f, "subtitles_zh.srt")}   中文字幕（配音和成片以它为准）')
+            print(f'  {os.path.join(f, "subtitles_en.srt")}   英文原文，供对照')
+            print(f'  {os.path.join(f, "summary.json")}       标题、简介、标签')
+        print('改好后运行下面的命令继续：')
+        for f in paused:
+            print(f'  .venv/bin/python run.py --folder "{f}" --resume' + (' --upload' if args.upload else ''))
+        print()
     for folder, t in results.items():
         print(f'{folder}\n    {t}')
         out = os.path.join(folder, 'video.mp4')
