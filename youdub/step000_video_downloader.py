@@ -45,7 +45,10 @@ def download_single_video(info, folder_path, resolution='1080p'):
         'format': f'bestvideo[ext=mp4][height<={resolution}]+bestaudio[ext=m4a]/best[ext=mp4]/best',
         'writeinfojson': True,
         'writethumbnail': True,
-        'outtmpl': os.path.join(folder_path, sanitized_uploader, f'{upload_date} {sanitized_title}', 'download'),
+        # 带上扩展名并统一封装为 mp4：只有单一文件格式可选时（如 TED），原来的 'download' 模板会生成没有扩展名的文件
+        'outtmpl': os.path.join(folder_path, sanitized_uploader, f'{upload_date} {sanitized_title}', 'download.%(ext)s'),
+        'merge_output_format': 'mp4',
+        'postprocessors': [{'key': 'FFmpegVideoRemuxer', 'preferedformat': 'mp4'}],
         'ignoreerrors': True
     }
 

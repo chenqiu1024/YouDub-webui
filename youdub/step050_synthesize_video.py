@@ -5,6 +5,19 @@ import subprocess
 import time
 
 from loguru import logger
+from functools import lru_cache
+
+FFMPEG = os.getenv('FFMPEG_BIN', 'ffmpeg')
+
+
+@lru_cache(maxsize=1)
+def ffmpeg_has_subtitles_filter():
+    """烧录字幕需要 ffmpeg 编译了 libass（subtitles 滤镜）。Homebrew 的 ffmpeg 默认不带，可装 ffmpeg-full。"""
+    try:
+        out = subprocess.run([FFMPEG, '-hide_banner', '-filters'], capture_output=True, text=True).stdout
+    except FileNotFoundError:
+        return False
+    return any(line.split()[1:2] == ['subtitles'] for line in out.splitlines() if line.strip())
 
 
 def split_text(input_data,
@@ -125,17 +138,27 @@ def synthesize_video(folder, subtitles=True, speed_up=1.05, fps=30, resolution='
     audio_speed_filter = f"atempo={speed_up}"
     subtitle_filter = f"subtitles={srt_path}:force_style='FontName=Arial,FontSize={font_size},PrimaryColour=&HFFFFFF,OutlineColour=&H000000,Outline={outline},WrapStyle=2'"
     
-    if subtitles:
+    burn = subtitles and ffmpeg_has_subtitles_filter()
+    if subtitles and not burn:
+        logger.warning('当前 ffmpeg 没有 subtitles 滤镜（缺 libass），改为把字幕作为可开关的软字幕封装进 mp4。'
+                       '需要硬字幕请安装带 libass 的 ffmpeg（如 brew install ffmpeg-full），并用 FFMPEG_BIN 指向它')
+    if burn:
         filter_complex = f"[0:v]{video_speed_filter},{subtitle_filter}[v];[1:a]{audio_speed_filter}[a]"
     else:
         filter_complex = f"[0:v]{video_speed_filter}[v];[1:a]{audio_speed_filter}[a]"
-    ffmpeg_command = [
-        'ffmpeg',
-        '-i', input_video,
-        '-i', input_audio,
+    ffmpeg_command = [FFMPEG, '-i', input_video, '-i', input_audio]
+    soft = subtitles and not burn
+    if soft:
+        # 软字幕的时间轴已按 speed_up 生成，与加速后的视频一致
+        ffmpeg_command += ['-i', srt_path]
+    ffmpeg_command += [
         '-filter_complex', filter_complex,
         '-map', '[v]',
         '-map', '[a]',
+    ]
+    if soft:
+        ffmpeg_command += ['-map', '2:s', '-c:s', 'mov_text', '-metadata:s:s:0', 'language=chi']
+    ffmpeg_command += [
         '-r', str(fps),
         '-s', resolution,
         '-c:v', 'libx264',

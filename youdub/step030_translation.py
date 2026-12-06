@@ -22,12 +22,13 @@ else:
     }
 def get_necessary_info(info: dict):
     return {
+        # 非 YouTube 来源（如 TED）可能缺少部分字段
         'title': info['title'],
-        'uploader': info['uploader'],
-        'description': info['description'],
-        'upload_date': info['upload_date'],
-        'categories': info['categories'],
-        'tags': info['tags'],
+        'uploader': info.get('uploader', 'Unknown'),
+        'description': info.get('description', ''),
+        'upload_date': info.get('upload_date', ''),
+        'categories': info.get('categories') or [],
+        'tags': info.get('tags') or [],
     }
 
 

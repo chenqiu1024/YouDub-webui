@@ -97,6 +97,24 @@ git clone https://github.com/liuzhao1225/YouDub-webui.git
   - `APPID` 和 `ACCESS_TOKEN`: 火山引擎 TTS 所需的凭据。
   - `BILI_BASE64`: Bilibili API 所需的凭据。获取方法请参考 [bilibili-toolman 准备凭据](https://github.com/mos9527/bilibili-toolman?tab=readme-ov-file#%E5%87%86%E5%A4%87%E5%87%AD%E6%8D%AE)。
 
+### 3.1 不依赖付费 API 的方案（macOS / Apple Silicon 已验证）
+
+翻译摘要和语音合成可以不用 OpenAI API 和火山引擎：
+
+- **翻译与摘要：Codex CLI**。在 `.env` 中设置 `TRANSLATION_BACKEND=codex`，step030 会改为调用本机的 `codex exec`（PATH 中的 codex，或 ChatGPT.app 自带的 codex，需已登录），每 40 条字幕一次请求，结果以 JSON 返回。可选 `CODEX_MODEL`、`CODEX_EFFORT`（默认 low）、`CODEX_CHUNK`。会消耗 ChatGPT 账号的 Codex 额度。实现见 `youdub/step031_translation_codex.py`。
+- **语音合成与声音克隆：CosyVoice3-0.5B（本地）**。`TTS_BACKEND` 默认为 `cosyvoice`（可改为 `bytedance` 或 `xtts`）。它跑在独立的 Python 环境里，第一次合成时自动启动常驻服务 `tools/cosyvoice_server.py`。每个说话人会自动从原声中截取一段 3~15 秒的片段作为克隆参考，保存在 `SPEAKER/<说话人>_ref.wav`，可手动替换。
+
+安装 CosyVoice3（约 9 GB 模型）：
+
+```bash
+git clone --recursive --depth 1 https://github.com/FunAudioLLM/CosyVoice.git third_party/CosyVoice
+uv venv --python 3.10 .venv-cosyvoice
+uv pip install --python .venv-cosyvoice/bin/python -r requirements-cosyvoice-mac.txt
+.venv/bin/python -c "from huggingface_hub import snapshot_download; snapshot_download('FunAudioLLM/Fun-CosyVoice3-0.5B-2512', local_dir='third_party/CosyVoice/pretrained_models/Fun-CosyVoice3-0.5B')"
+```
+
+在 M4 上用 CPU 合成，速度约为实时的 1/1.8（1 秒语音约需 1.8 秒）。
+
 ### 4. 运行程序
 选择以下任一方式运行程序：
 

@@ -7,10 +7,39 @@ from loguru import logger
 import numpy as np
 
 from .utils import save_wav, save_wav_norm
-from .step041_tts_bytedance import tts as bytedance_tts
-from .step042_tts_xtts import tts as xtts_tts
+
+# TTS 后端：cosyvoice（默认，本地 CosyVoice3 声音克隆）/ bytedance（火山引擎）/ xtts
+TTS_BACKEND = os.getenv('TTS_BACKEND', 'cosyvoice').lower()
+
+
+def bytedance_tts(*args, **kwargs):
+    from .step041_tts_bytedance import tts  # 按需导入：会加载 pyannote 并需要火山引擎密钥
+    return tts(*args, **kwargs)
+
+
+def xtts_tts(*args, **kwargs):
+    from .step042_tts_xtts import tts
+    return tts(*args, **kwargs)
+
+
+def cosyvoice_tts(*args, **kwargs):
+    from .step043_tts_cosyvoice import tts
+    return tts(*args, **kwargs)
+
+
+def init_TTS():
+    if TTS_BACKEND == 'cosyvoice':
+        from .step043_tts_cosyvoice import init_TTS as init
+    elif TTS_BACKEND == 'xtts':
+        from .step042_tts_xtts import init_TTS as init
+    else:
+        return
+    init()
 from .cn_tx import TextNorm
-from audiostretchy.stretch import stretch_audio
+try:
+    from audiostretchy.stretch import stretch_audio
+except ImportError:  # audiostretchy >= 1.3 把函数移到了 audiostretchy.core
+    from audiostretchy.core import stretch_audio
 normalizer = TextNorm()
 def preprocess_text(text):
     text = text.replace('AI', '人工智能')
@@ -52,12 +81,15 @@ def generate_wavs(folder, force_bytedance=False):
         text = preprocess_text(line['translation'])
         output_path = os.path.join(output_folder, f'{str(i).zfill(4)}.wav')
         speaker_wav = os.path.join(folder, 'SPEAKER', f'{speaker}.wav')
-        if num_speakers == 1:
-            bytedance_tts(text, output_path, speaker_wav, voice_type='BV701_streaming')
-        elif force_bytedance:
-            bytedance_tts(text, output_path, speaker_wav)
-        else:
+        if force_bytedance or TTS_BACKEND == 'bytedance':
+            if num_speakers == 1:
+                bytedance_tts(text, output_path, speaker_wav, voice_type='BV701_streaming')
+            else:
+                bytedance_tts(text, output_path, speaker_wav)
+        elif TTS_BACKEND == 'xtts':
             xtts_tts(text, output_path, speaker_wav)
+        else:
+            cosyvoice_tts(text, output_path, speaker_wav)
         start = line['start']
         end = line['end']
         length = end-start

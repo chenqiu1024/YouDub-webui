@@ -168,3 +168,9 @@ download_list.txt
 get_upload_link.txt
 launch.json
 remove_mp4.py
+# 本地 TTS 依赖
+third_party/
+.venv-cosyvoice/
+pretrained_models/
+videos_test/
+cosyvoice_server.log

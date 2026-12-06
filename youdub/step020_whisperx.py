@@ -33,7 +33,9 @@ def load_whisper_model(model_name: str = 'large-v3', download_root = 'models/ASR
         device = 'cuda' if torch.cuda.is_available() else 'cpu'
     logger.info(f'Loading WhisperX model: {model_name}')
     t_start = time.time()
-    whisper_model = whisperx.load_model(model_name, download_root=download_root, device=device)
+    # faster-whisper（CTranslate2）在 CPU / Apple Silicon 上不支持 float16，改用 int8
+    compute_type = 'float16' if device == 'cuda' else 'int8'
+    whisper_model = whisperx.load_model(model_name, download_root=download_root, device=device, compute_type=compute_type)
     t_end = time.time()
     logger.info(f'Loaded WhisperX model: {model_name} in {t_end - t_start:.2f}s')
 
@@ -110,7 +112,14 @@ def transcribe_audio(folder, model_name: str = 'large', download_root='models/AS
                                 wav_path, device, return_char_alignments=False)
     
     if diarization:
-        load_diarize_model(device)
+        try:
+            load_diarize_model(device)
+        except Exception as e:
+            # 常见原因：HF_TOKEN 对应账号未在 huggingface.co/pyannote/speaker-diarization-3.1
+            # 和 huggingface.co/pyannote/segmentation-3.0 页面同意使用条款
+            logger.warning(f'说话人分离模型加载失败，本视频按单一说话人处理：{e}')
+            diarization = False
+    if diarization:
         diarize_segments = diarize_model(wav_path,min_speakers=min_speakers, max_speakers=max_speakers)
         rec_result = whisperx.assign_word_speakers(diarize_segments, rec_result)
         
