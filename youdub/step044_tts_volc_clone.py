@@ -7,10 +7,16 @@
   接口不能自动分配，需要手动把 ID 写进视频目录的 volc_speakers.json：
       {"SPEAKER_00": "S_xxxxxxx", "SPEAKER_01": "S_yyyyyyy"}
 
+样本语言很重要：复刻音色会连同口音一起复刻。直接用英文原声训练，合成的中文声调错乱、像外国人说中文；
+训练时把 language 设成中文也没用（反而发音更乱）。所以默认用「中文参考音频」训练：
+先用本地 CosyVoice 把视频配一遍中文（音色已接近原声、声调地道），再从中截取每个说话人约 20 秒的中文配音上传。
+
 用法：
-    # 1. 上传每个说话人的样本并训练（训练一般几十秒）
-    python -m youdub.step044_tts_volc_clone train "<视频目录>"
-    # 2. 配音：TTS_BACKEND=volc_clone python run.py --folder "<视频目录>" --steps tts,synthesize
+    # 1. 先用 CosyVoice 配好中文（TTS_BACKEND=cosyvoice，默认），得到 <中文参考目录>/wavs/*.wav
+    # 2. 上传中文样本并训练（训练一般十几秒）
+    python -m youdub.step044_tts_volc_clone train "<视频目录>" --zh-ref "<中文参考目录>"
+    #    不给 --zh-ref 时退回用英文原声训练（会有口音）
+    # 3. 配音：TTS_BACKEND=volc_clone python run.py --folder "<视频目录>" --steps tts,synthesize
 """
 import base64
 import json
@@ -33,8 +39,9 @@ TTS_URL = f'{HOST}/api/v3/tts/unidirectional'
 SAMPLE_RATE = 24000
 MAX_REF_SECONDS = 25           # 样本取前 25 秒（接口上限 10MB）
 SPEAKERS_FILE = 'volc_speakers.json'
-# 训练音频的语言：0 中文 1 英文 2 日语 …；原视频是英文就填 1
-REF_LANGUAGE = int(os.getenv('VOLC_CLONE_REF_LANGUAGE', '1'))
+# 样本语言：0 中文 1 英文 2 日语 …，须与上传样本的实际语言一致
+LANG_ZH, LANG_EN = 0, 1
+ZH_REF_SECONDS = 20
 
 STATUS_NAMES = {0: 'NotFound', 1: 'Training', 2: 'Success', 3: 'Failed', 4: 'Active'}
 
@@ -71,7 +78,7 @@ def prepare_reference(speaker_wav, out_path, max_seconds=MAX_REF_SECONDS):
     return out_path
 
 
-def upload(speaker_id, ref_wav, language=REF_LANGUAGE):
+def upload(speaker_id, ref_wav, language):
     with open(ref_wav, 'rb') as f:
         audio = base64.b64encode(f.read()).decode()
     body = {
@@ -118,18 +125,51 @@ def load_speakers(folder):
         return json.load(f)
 
 
-def train_folder(folder, speakers=None):
-    """为目录里每个说话人上传样本并训练，结果写回 volc_speakers.json 旁的 volc_voices.json。"""
+def build_zh_reference(zh_ref_folder, speaker, out_path, max_seconds=ZH_REF_SECONDS):
+    """从已配好中文的目录（translation.json + wavs/NNNN.wav）里拼出该说话人约 max_seconds 秒的中文样本。"""
+    import librosa
+    from .utils import save_wav
+    with open(os.path.join(zh_ref_folder, 'translation.json'), encoding='utf-8') as f:
+        lines = json.load(f)
+    parts, total = [], 0.0
+    for i, line in enumerate(lines):
+        path = os.path.join(zh_ref_folder, 'wavs', f'{i:04d}.wav')
+        if line['speaker'] != speaker or not os.path.exists(path):
+            continue
+        wav, _ = librosa.load(path, sr=SAMPLE_RATE)
+        parts += [wav, np.zeros(int(0.3 * SAMPLE_RATE))]
+        total += len(wav) / SAMPLE_RATE
+        if total >= max_seconds:
+            break
+    if not parts:
+        return None
+    wav = np.concatenate(parts)
+    os.makedirs(os.path.dirname(out_path), exist_ok=True)
+    save_wav(wav * 0.9 / max(1e-4, np.abs(wav).max()), out_path)
+    logger.info(f'{speaker} 中文参考 {total:.1f}s <- {zh_ref_folder}')
+    return out_path
+
+
+def train_folder(folder, speakers=None, zh_ref_folder=None):
+    """为目录里每个说话人上传样本并训练，结果写入 volc_voices.json。
+    zh_ref_folder：已配好中文的目录，用其中的中文配音做样本（推荐，避免口音）；None 时用英文原声。"""
     speakers = speakers or load_speakers(folder)
     voices = {}
     for speaker, speaker_id in speakers.items():
-        ref = prepare_reference(os.path.join(folder, 'SPEAKER', f'{speaker}.wav'),
-                                os.path.join(folder, 'volc_ref', f'{speaker}.wav'))
+        ref = None
+        if zh_ref_folder:
+            ref = build_zh_reference(zh_ref_folder, speaker, os.path.join(folder, 'volc_ref', f'{speaker}_zh.wav'))
+            language = LANG_ZH
+        if ref is None:
+            logger.warning(f'{speaker} 用英文原声训练，合成中文会带口音')
+            ref = prepare_reference(os.path.join(folder, 'SPEAKER', f'{speaker}.wav'),
+                                    os.path.join(folder, 'volc_ref', f'{speaker}.wav'))
+            language = LANG_EN
         t0 = time.time()
-        logger.info(f'上传 {speaker} -> {speaker_id}')
-        upload(speaker_id, ref)
+        logger.info(f'上传 {speaker} -> {speaker_id}（样本 {ref}）')
+        upload(speaker_id, ref, language)
         info = wait_ready(speaker_id)
-        voices[speaker] = {'speaker_id': speaker_id, 'resource_id': resource_id_for(info),
+        voices[speaker] = {'speaker_id': speaker_id, 'resource_id': resource_id_for(info), 'reference': ref,
                            'train_seconds': round(time.time() - t0, 1)}
         logger.info(f'{speaker} 训练完成：{voices[speaker]}')
     with open(os.path.join(folder, 'volc_voices.json'), 'w', encoding='utf-8') as f:
@@ -205,7 +245,8 @@ def tts(text, output_path, speaker_wav):
 if __name__ == '__main__':
     import sys
     if len(sys.argv) >= 3 and sys.argv[1] == 'train':
-        print(json.dumps(train_folder(sys.argv[2]), indent=2, ensure_ascii=False))
+        zh_ref = sys.argv[sys.argv.index('--zh-ref') + 1] if '--zh-ref' in sys.argv else None
+        print(json.dumps(train_folder(sys.argv[2], zh_ref_folder=zh_ref), indent=2, ensure_ascii=False))
     elif len(sys.argv) >= 3 and sys.argv[1] == 'status':
         for spk, sid in load_speakers(sys.argv[2]).items():
             print(spk, json.dumps(get_voice(sid), ensure_ascii=False)[:300])
