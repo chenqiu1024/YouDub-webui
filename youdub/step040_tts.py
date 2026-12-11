@@ -8,12 +8,17 @@ import numpy as np
 
 from .utils import save_wav, save_wav_norm
 
-# TTS 后端：cosyvoice（默认，本地 CosyVoice3 声音克隆）/ bytedance（火山引擎）/ xtts
+# TTS 后端：cosyvoice（默认，本地 CosyVoice3 声音克隆）/ volc_clone（火山引擎声音复刻）/ bytedance（火山引擎预置音色）/ xtts
 TTS_BACKEND = os.getenv('TTS_BACKEND', 'cosyvoice').lower()
 
 
 def bytedance_tts(*args, **kwargs):
     from .step041_tts_bytedance import tts  # 按需导入：会加载 pyannote 并需要火山引擎密钥
+    return tts(*args, **kwargs)
+
+
+def volc_clone_tts(*args, **kwargs):
+    from .step044_tts_volc_clone import tts
     return tts(*args, **kwargs)
 
 
@@ -86,6 +91,8 @@ def generate_wavs(folder, force_bytedance=False):
                 bytedance_tts(text, output_path, speaker_wav, voice_type='BV701_streaming')
             else:
                 bytedance_tts(text, output_path, speaker_wav)
+        elif TTS_BACKEND == 'volc_clone':
+            volc_clone_tts(text, output_path, speaker_wav)
         elif TTS_BACKEND == 'xtts':
             xtts_tts(text, output_path, speaker_wav)
         else:
