@@ -55,16 +55,40 @@ def preprocess_text(text):
     return text
     
     
-def adjust_audio_length(wav_path, desired_length, sample_rate = 24000, min_speed_factor = 0.6, max_speed_factor = 1.1):
+# 配音变速范围（倍速，>1 加快）。超出范围不再硬压/硬拉，句子自然延长，后面的句子整体顺延，由句间空隙吸收偏移
+MIN_SPEED = float(os.getenv('TTS_MIN_SPEED', '0.7'))
+MAX_SPEED = float(os.getenv('TTS_MAX_SPEED', '1.3'))
+SILENCE_PAD = 0.05   # 裁掉首尾静音后两端各留的秒数
+
+
+def trim_silence(wav, sample_rate, top_db=40, pad=SILENCE_PAD):
+    """去掉 TTS 输出首尾的静音（通常各有 0.2～0.4 秒），减少无谓的变速。"""
+    if len(wav) == 0:
+        return wav
+    _, (a, b) = librosa.effects.trim(wav, top_db=top_db)
+    p = int(pad * sample_rate)
+    return wav[max(0, a - p):min(len(wav), b + p)]
+
+
+def adjust_audio_length(wav_path, desired_length, sample_rate=24000,
+                        min_speed=MIN_SPEED, max_speed=MAX_SPEED):
+    """把一句配音尽量调到 desired_length 秒，倍速限制在 [min_speed, max_speed]。
+    返回 (音频, 实际时长)；实际时长可能比 desired_length 长或短（超出变速范围时）。"""
     wav, sample_rate = librosa.load(wav_path, sr=sample_rate)
-    current_length = len(wav)/sample_rate
-    speed_factor = max(
-        min(desired_length / current_length, max_speed_factor), min_speed_factor)
-    desired_length = current_length * speed_factor
-    target_path = wav_path.replace('.wav', f'_adjusted.wav')
-    stretch_audio(wav_path, target_path, ratio=speed_factor, sample_rate=sample_rate)
+    wav = trim_silence(wav, sample_rate)
+    current_length = len(wav) / sample_rate
+    if current_length <= 0 or desired_length <= 0:
+        return wav, current_length
+    speed = min(max(current_length / desired_length, min_speed), max_speed)
+    if abs(speed - 1) < 0.02:
+        return wav, current_length
+    trimmed_path = wav_path.replace('.wav', '_trimmed.wav')
+    target_path = wav_path.replace('.wav', '_adjusted.wav')
+    save_wav(wav, trimmed_path)
+    stretch_audio(trimmed_path, target_path, ratio=1 / speed, sample_rate=sample_rate)
     wav, sample_rate = librosa.load(target_path, sr=sample_rate)
-    return wav[:int(desired_length*sample_rate)], desired_length
+    os.remove(trimmed_path)
+    return wav, len(wav) / sample_rate
 
 def generate_wavs(folder, force_bytedance=False):
     transcript_path = os.path.join(folder, 'translation.json')
@@ -97,23 +121,22 @@ def generate_wavs(folder, force_bytedance=False):
             xtts_tts(text, output_path, speaker_wav)
         else:
             cosyvoice_tts(text, output_path, speaker_wav)
-        start = line['start']
-        end = line['end']
-        length = end-start
-        last_end = len(full_wav)/24000
-        if start > last_end:
-            full_wav = np.concatenate((full_wav, np.zeros((int((start - last_end) * 24000), ))))
-        start = len(full_wav)/24000
-        line['start'] = start
-        if i < len(transcript) - 1:
-            next_line = transcript[i+1]
-            next_end = next_line['end']
-            end = min(start + length, next_end)
-        wav, length = adjust_audio_length(output_path, end-start)
-
+        # 原句时间只记一次：重跑配音时仍以英文原句时间为目标，而不是上次顺延后的时间
+        orig_start = line.setdefault('orig_start', line['start'])
+        orig_end = line.setdefault('orig_end', line['end'])
+        last_end = len(full_wav) / 24000
+        if orig_start > last_end:
+            full_wav = np.concatenate((full_wav, np.zeros((int((orig_start - last_end) * 24000), ))))
+        start = len(full_wav) / 24000          # 前一句超时则顺延到它结束
+        wav, length = adjust_audio_length(output_path, orig_end - orig_start)
         full_wav = np.concatenate((full_wav, wav))
-        line['end'] = start + length
-        
+        line['start'] = round(start, 3)
+        line['end'] = round(start + length, 3)
+        shift = line['start'] - orig_start
+        if shift > 0.05 or abs(length - (orig_end - orig_start)) > 0.3:
+            logger.info(f'第 {i} 句：原 {orig_start:.2f}-{orig_end:.2f}，配音 {line["start"]:.2f}-{line["end"]:.2f}'
+                        f'（顺延 {shift:.2f}s）')
+
     vocal_wav, sr = librosa.load(os.path.join(folder, 'audio_vocals.wav'), sr=24000)
     full_wav = full_wav / np.max(np.abs(full_wav)) * np.max(np.abs(vocal_wav))
     save_wav(full_wav, os.path.join(folder, 'audio_tts.wav'))
