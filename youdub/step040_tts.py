@@ -8,8 +8,9 @@ import numpy as np
 
 from .utils import save_wav, save_wav_norm
 
-# TTS 后端：cosyvoice（默认，本地 CosyVoice3 声音克隆）/ volc_clone（火山引擎声音复刻）/ bytedance（火山引擎预置音色）/ xtts
-TTS_BACKEND = os.getenv('TTS_BACKEND', 'cosyvoice').lower()
+# TTS 后端：volc_clone（默认，火山引擎声音复刻，自动用 CosyVoice 中文样本训练，见 docs/volc_voice_clone.md）
+# / cosyvoice（本地 CosyVoice3 声音克隆）/ bytedance（火山引擎预置音色）/ xtts
+TTS_BACKEND = os.getenv('TTS_BACKEND', 'volc_clone').lower()
 
 
 def bytedance_tts(*args, **kwargs):
@@ -73,22 +74,44 @@ def trim_silence(wav, sample_rate, top_db=40, pad=SILENCE_PAD):
 def adjust_audio_length(wav_path, desired_length, sample_rate=24000,
                         min_speed=MIN_SPEED, max_speed=MAX_SPEED):
     """把一句配音尽量调到 desired_length 秒，倍速限制在 [min_speed, max_speed]。
-    返回 (音频, 实际时长)；实际时长可能比 desired_length 长或短（超出变速范围时）。"""
+    返回 (音频, 实际时长, 需要的倍速)；实际时长可能比 desired_length 长或短（需要的倍速超出范围时）。"""
     wav, sample_rate = librosa.load(wav_path, sr=sample_rate)
     wav = trim_silence(wav, sample_rate)
     current_length = len(wav) / sample_rate
     if current_length <= 0 or desired_length <= 0:
-        return wav, current_length
-    speed = min(max(current_length / desired_length, min_speed), max_speed)
+        return wav, current_length, 1.0
+    need = current_length / desired_length
+    speed = min(max(need, min_speed), max_speed)
     if abs(speed - 1) < 0.02:
-        return wav, current_length
+        return wav, current_length, need
     trimmed_path = wav_path.replace('.wav', '_trimmed.wav')
     target_path = wav_path.replace('.wav', '_adjusted.wav')
     save_wav(wav, trimmed_path)
     stretch_audio(trimmed_path, target_path, ratio=1 / speed, sample_rate=sample_rate)
     wav, sample_rate = librosa.load(target_path, sr=sample_rate)
     os.remove(trimmed_path)
-    return wav, len(wav) / sample_rate
+    return wav, len(wav) / sample_rate, need
+
+def save_timing_report(folder, stats):
+    """变速统计写入 tts_timing.json：多少句需要的倍速超出 [MIN_SPEED, MAX_SPEED]、顺延了多少。"""
+    fast = [x for x in stats if x['need'] > MAX_SPEED]
+    slow = [x for x in stats if x['need'] < MIN_SPEED]
+    shifted = [x for x in stats if x['shift'] > 0.05]
+    worst = max(stats, key=lambda x: x['shift'], default=None)
+    report = {
+        'lines': len(stats), 'min_speed': MIN_SPEED, 'max_speed': MAX_SPEED,
+        'too_long': len(fast), 'too_short': len(slow), 'shifted_lines': len(shifted),
+        'max_shift': worst and worst['shift'], 'max_shift_line': worst and worst['i'],
+        'mean_shift_of_shifted': round(sum(x['shift'] for x in shifted) / len(shifted), 3) if shifted else 0,
+        'max_need': max((x['need'] for x in stats), default=None),
+        'per_line': stats,
+    }
+    with open(os.path.join(folder, 'tts_timing.json'), 'w', encoding='utf-8') as f:
+        json.dump(report, f, indent=2, ensure_ascii=False)
+    logger.info(f'变速统计：{len(stats)} 句，需超过 {MAX_SPEED}x 的 {len(fast)} 句，需低于 {MIN_SPEED}x 的 {len(slow)} 句；'
+                f'顺延 {len(shifted)} 句，最大顺延 {report["max_shift"]}s（第 {report["max_shift_line"]} 句）')
+    return report
+
 
 def generate_wavs(folder, force_bytedance=False):
     transcript_path = os.path.join(folder, 'translation.json')
@@ -105,6 +128,7 @@ def generate_wavs(folder, force_bytedance=False):
     logger.info(f'Found {num_speakers} speakers')
     
     full_wav = np.zeros((0, ))
+    stats = []
     for i, line in enumerate(transcript):
         speaker = line['speaker']
         text = preprocess_text(line['translation'])
@@ -128,15 +152,18 @@ def generate_wavs(folder, force_bytedance=False):
         if orig_start > last_end:
             full_wav = np.concatenate((full_wav, np.zeros((int((orig_start - last_end) * 24000), ))))
         start = len(full_wav) / 24000          # 前一句超时则顺延到它结束
-        wav, length = adjust_audio_length(output_path, orig_end - orig_start)
+        wav, length, need = adjust_audio_length(output_path, orig_end - orig_start)
         full_wav = np.concatenate((full_wav, wav))
         line['start'] = round(start, 3)
         line['end'] = round(start + length, 3)
         shift = line['start'] - orig_start
+        stats.append({'i': i, 'speaker': speaker, 'need': round(need, 3), 'shift': round(shift, 3),
+                      'over': round(max(0.0, line['end'] - orig_end), 3)})
         if shift > 0.05 or abs(length - (orig_end - orig_start)) > 0.3:
             logger.info(f'第 {i} 句：原 {orig_start:.2f}-{orig_end:.2f}，配音 {line["start"]:.2f}-{line["end"]:.2f}'
                         f'（顺延 {shift:.2f}s）')
 
+    save_timing_report(folder, stats)
     vocal_wav, sr = librosa.load(os.path.join(folder, 'audio_vocals.wav'), sr=24000)
     full_wav = full_wav / np.max(np.abs(full_wav)) * np.max(np.abs(vocal_wav))
     save_wav(full_wav, os.path.join(folder, 'audio_tts.wav'))

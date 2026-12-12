@@ -11,6 +11,8 @@
     subtitles_zh.srt / subtitles_en.srt / .subtitle_review.json   035 人工审校
     subtitle_style.json                                  硬字幕样式（字幕编辑器保存，050 读取）
     SPEAKER/ / wavs/ / audio_tts.wav / audio_combined.wav 040 配音（含声音克隆参考片段）
+    tts_timing.json                                      040 变速统计（超范围句数、顺延秒数）
+    volc_speakers.json / volc_voices.json / volc_ref/    044 火山复刻：槽位分配、训练记录、中文样本
     subtitles.srt / subtitles.ass / video.mp4            050 合成
     video.txt / video.png                                060 投稿信息
     bilibili.json                                        070 上传结果

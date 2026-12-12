@@ -175,3 +175,4 @@ pretrained_models/
 videos_test/
 cosyvoice_server.log
 /subtitle_style.json
+volc_slot_owner.json

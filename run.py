@@ -25,7 +25,7 @@
     separate    人声 / 伴奏分离（demucs）
     transcribe  语音识别 + 说话人分离（whisperx）
     translate   摘要 + 字幕翻译（TRANSLATION_BACKEND 决定用 API 还是 Codex CLI）
-    tts         配音（TTS_BACKEND，默认本地 CosyVoice3）
+    tts         配音（TTS_BACKEND，默认 volc_clone 火山声音复刻，见 docs/volc_voice_clone.md）
     synthesize  合成视频（配音 + 伴奏 + 字幕）
     info        生成标题、简介、封面
     upload      上传 B 站（仅在加 --upload 时执行）

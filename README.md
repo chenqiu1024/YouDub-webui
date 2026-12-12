@@ -102,7 +102,7 @@ git clone https://github.com/liuzhao1225/YouDub-webui.git
 翻译摘要和语音合成可以不用 OpenAI API 和火山引擎：
 
 - **翻译与摘要：Codex CLI**。在 `.env` 中设置 `TRANSLATION_BACKEND=codex`，step030 会改为调用本机的 `codex exec`（PATH 中的 codex，或 ChatGPT.app 自带的 codex，需已登录），每 40 条字幕一次请求，结果以 JSON 返回。可选 `CODEX_MODEL`、`CODEX_EFFORT`（默认 low）、`CODEX_CHUNK`。会消耗 ChatGPT 账号的 Codex 额度。实现见 `youdub/step031_translation_codex.py`。
-- **语音合成与声音克隆：CosyVoice3-0.5B（本地）**。`TTS_BACKEND` 默认为 `cosyvoice`（可改为 `bytedance` 或 `xtts`）。它跑在独立的 Python 环境里，第一次合成时自动启动常驻服务 `tools/cosyvoice_server.py`。每个说话人会自动从原声中截取一段 3~15 秒的片段作为克隆参考，保存在 `SPEAKER/<说话人>_ref.wav`，可手动替换。
+- **语音合成与声音克隆：CosyVoice3-0.5B（本地）**。设置 `TTS_BACKEND=cosyvoice` 时直接用它配音；默认的 `volc_clone` 也要用它生成中文训练样本。它跑在独立的 Python 环境里，第一次合成时自动启动常驻服务 `tools/cosyvoice_server.py`。每个说话人会自动从原声中截取一段 3~15 秒的片段作为克隆参考，保存在 `SPEAKER/<说话人>_ref.wav`，可手动替换。
 
 安装 CosyVoice3（约 9 GB 模型）：
 
@@ -149,7 +149,9 @@ python subtitle_editor.py            # 浏览器打开 http://127.0.0.1:7861
 
 #### 火山引擎声音复刻配音
 
-`TTS_BACKEND=volc_clone` 用火山引擎「声音复刻」为每个说话人复刻音色再合成中文（要先用 CosyVoice 配一遍，拿中文配音做训练样本，否则会有外国口音）。完整流程、参数和实测对比见 [docs/volc_voice_clone.md](docs/volc_voice_clone.md)。
+默认配音后端 `TTS_BACKEND=volc_clone`：用火山引擎「声音复刻」为每个说话人复刻音色再合成中文，配音步骤里全自动完成。为避免外国口音，训练样本不用英文原声，而是先用 CosyVoice 以原声克隆配出中文候选句，再用 Whisper 挑判为普通话置信度最高的约 20 秒去训练。槽位由 `VOLC_CLONE_SLOTS` 提供，按说话时长分配，不够的说话人改用 CosyVoice。
+
+配音对齐规则：每句裁掉首尾静音后变速到英文原句时长，倍速限制在 `TTS_MIN_SPEED`～`TTS_MAX_SPEED`（默认 0.7～1.3）；超出时不硬压，这句自然变长、后面的句子顺延。统计见视频目录的 `tts_timing.json`。完整流程、参数和实测对比见 [docs/volc_voice_clone.md](docs/volc_voice_clone.md)。
 
 ### 4. 运行程序
 选择以下任一方式运行程序：

@@ -1,7 +1,35 @@
-# 火山引擎声音复刻配音（TTS_BACKEND=volc_clone）
+# 火山引擎声音复刻配音（TTS_BACKEND=volc_clone，默认）
 
 用火山引擎（豆包语音）「声音复刻 2.0」为视频里每个说话人复刻一个音色，再用这个音色合成中文配音。
-代码在 `youdub/step044_tts_volc_clone.py`，由 `youdub/step040_tts.py` 在 `TTS_BACKEND=volc_clone` 时调用。
+代码在 `youdub/step044_tts_volc_clone.py`，由 `youdub/step040_tts.py` 调用。这是默认配音后端，
+`python run.py --input xxx.mp4 --no_review` 就会走完下面整个流程，不需要任何手工步骤。
+
+## 固化的执行流程（配音步骤内自动完成）
+
+1. **分配槽位**：视频目录没有 `volc_speakers.json` 时，按各说话人在原片里的说话总时长从多到少，
+   依次分配 `VOLC_CLONE_SLOTS`（默认 `S_hA3YLVWn2,S_9quXLVWn2`）里的槽位，写入 `volc_speakers.json`。
+   槽位不够时，说话最少的那些人记为 `null`，改用 CosyVoice 直接配音（日志里有警告）。
+2. **生成中文候选**：对每个有槽位的说话人，用本地 CosyVoice 以其英文原声片段零样本克隆，
+   配出他自己约 45 秒的译文（优先 2~12 秒、字数多的句子），存在 `volc_ref/cosy/<说话人>/`。
+   不足 20 秒时再补录 `EXTRA_SENTENCES` 8 句 × 2 遍。
+3. **挑样本**：每个候选用 Whisper large-v3 判语种，「判为中文」的置信度当作发音地道程度；
+   从高到低拼接、同一句只取一遍，凑够约 20 秒，写成 `volc_ref/<说话人>_zh.wav`。
+4. **训练**：上传这段中文样本（language=0）训练该槽位，记录写入 `volc_voices.json`，
+   槽位归属写入项目根目录 `volc_slot_owner.json`。
+5. **配音**：用复刻音色合成全片，然后按下面的变速规则对齐时间轴。
+
+槽位被另一个视频重训后，回到旧视频重新配音时会发现归属不符，自动重新训练（会再消耗一次训练次数）。
+想手工指定，就在视频目录写 `volc_speakers.json`（值为 `null` 表示该说话人用 CosyVoice）。
+
+## 变速规则（`step040_tts.py`，所有后端通用）
+
+- 先裁掉每句 TTS 输出首尾的静音（两端各留 0.05 秒）。
+- 目标时长 = 英文原句时长（`orig_end - orig_start`，第一次配音时从 `start/end` 记下，之后重配也以它为准）。
+- 倍速 = 配音时长 / 目标时长，限制在 `TTS_MIN_SPEED`～`TTS_MAX_SPEED`（默认 0.7～1.3）。差异小于 2% 不处理。
+- 需要的倍速超过 1.3 时只加速到 1.3，这句自然变长；后面的句子如果和它重叠就整体顺延，
+  由句间空隙逐步吸收。需要的倍速低于 0.7 时只放慢到 0.7，余下的留成静音。
+- `translation.json` 的 `start/end` 改写为配音实际时间（字幕跟着配音走），`orig_start/orig_end` 保留英文原始时间。
+- 统计写入视频目录的 `tts_timing.json`：多少句超出范围（`too_long` / `too_short`）、顺延的句数、最大顺延秒数等。
 
 ## 和原版 YouDub-webui 的区别
 
@@ -41,10 +69,10 @@
   同一个槽位可以反复重新训练（每个槽位有训练次数上限，`status` 命令会显示 `available_training_times`）。
 - 账号目前只有复刻 2.0（资源 `seed-icl-2.0`）；1.0（`seed-icl-1.0`、V1 `volcano_icl`）返回 “requested resource not granted”。
 
-## 用法
+## 手工用法（可选，旧流程）
 
 ```shell
-# 1. 先跑完整流程（CosyVoice 配音），得到 <中文参考目录>
+# 1. 先用 CosyVoice 跑完整流程（TTS_BACKEND=cosyvoice），得到 <中文参考目录>
 python run.py --input talk.mp4
 
 # 2. 在视频目录写 volc_speakers.json，然后训练（样本取自 --zh-ref 目录的 CosyVoice 配音）
@@ -52,7 +80,7 @@ python -m youdub.step044_tts_volc_clone train "<视频目录>" --zh-ref "<中文
 python -m youdub.step044_tts_volc_clone status "<视频目录>"     # 查看训练状态
 
 # 3. 用复刻音色配音并出片
-TTS_BACKEND=volc_clone python run.py --folder "<视频目录>" --steps tts,synthesize
+python run.py --folder "<视频目录>" --steps tts,synthesize
 ```
 
 训练结果写在视频目录的 `volc_voices.json`（音色 ID、资源 ID、样本路径），样本在 `volc_ref/`。
