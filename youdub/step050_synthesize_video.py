@@ -4,7 +4,10 @@ import os
 import subprocess
 import time
 
+from dotenv import load_dotenv
 from loguru import logger
+
+load_dotenv()   # FFMPEG_BIN 等设置在 .env 里；只跑 synthesize 时没有别的模块先加载它
 from functools import lru_cache
 
 FFMPEG = os.getenv('FFMPEG_BIN', 'ffmpeg')

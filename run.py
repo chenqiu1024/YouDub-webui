@@ -179,6 +179,8 @@ def run_steps(folder, steps, args):
 
 
 def main():
+    from dotenv import load_dotenv
+    load_dotenv()   # 所有步骤都按 .env 的设置运行，与只跑其中某几步无关
     ap = argparse.ArgumentParser(description='YouDub 命令行：本地视频 / 在线链接，任选步骤',
                                  formatter_class=argparse.RawDescriptionHelpFormatter, epilog=__doc__)
     src = ap.add_argument_group('输入（三选一，可重复）')
