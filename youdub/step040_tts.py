@@ -56,9 +56,10 @@ def preprocess_text(text):
     return text
     
     
-# 配音变速范围（倍速，>1 加快）。超出范围不再硬压/硬拉，句子自然延长，后面的句子整体顺延，由句间空隙吸收偏移
-MIN_SPEED = float(os.getenv('TTS_MIN_SPEED', '0.7'))
-MAX_SPEED = float(os.getenv('TTS_MAX_SPEED', '1.3'))
+# 配音变速范围（倍速，>1 加快）。超出范围的句子先按字数约束重新翻译再配音（step045，最多 TTS_FIT_ROUNDS 轮）；
+# 仍超出的不硬压/硬拉，句子自然延长，后面的句子整体顺延，由句间空隙吸收偏移
+MIN_SPEED = float(os.getenv('TTS_MIN_SPEED', '0.9'))
+MAX_SPEED = float(os.getenv('TTS_MAX_SPEED', '1.1'))
 SILENCE_PAD = 0.05   # 裁掉首尾静音后两端各留的秒数
 
 
@@ -92,7 +93,7 @@ def adjust_audio_length(wav_path, desired_length, sample_rate=24000,
     os.remove(trimmed_path)
     return wav, len(wav) / sample_rate, need
 
-def save_timing_report(folder, stats):
+def save_timing_report(folder, stats, fit=None):
     """变速统计写入 tts_timing.json：多少句需要的倍速超出 [MIN_SPEED, MAX_SPEED]、顺延了多少。"""
     fast = [x for x in stats if x['need'] > MAX_SPEED]
     slow = [x for x in stats if x['need'] < MIN_SPEED]
@@ -104,6 +105,7 @@ def save_timing_report(folder, stats):
         'max_shift': worst and worst['shift'], 'max_shift_line': worst and worst['i'],
         'mean_shift_of_shifted': round(sum(x['shift'] for x in shifted) / len(shifted), 3) if shifted else 0,
         'max_need': max((x['need'] for x in stats), default=None),
+        'retranslation': fit,
         'per_line': stats,
     }
     with open(os.path.join(folder, 'tts_timing.json'), 'w', encoding='utf-8') as f:
@@ -127,9 +129,8 @@ def generate_wavs(folder, force_bytedance=False):
     num_speakers = len(speakers)
     logger.info(f'Found {num_speakers} speakers')
     
-    full_wav = np.zeros((0, ))
-    stats = []
-    for i, line in enumerate(transcript):
+    def synth(i):
+        line = transcript[i]
         speaker = line['speaker']
         text = preprocess_text(line['translation'])
         output_path = os.path.join(output_folder, f'{str(i).zfill(4)}.wav')
@@ -145,9 +146,28 @@ def generate_wavs(folder, force_bytedance=False):
             xtts_tts(text, output_path, speaker_wav)
         else:
             cosyvoice_tts(text, output_path, speaker_wav)
+
+    def measure(i):
+        wav, sr = librosa.load(os.path.join(output_folder, f'{i:04d}.wav'), sr=24000)
+        return len(trim_silence(wav, sr)) / sr
+
+    for i, line in enumerate(transcript):
         # 原句时间只记一次：重跑配音时仍以英文原句时间为目标，而不是上次顺延后的时间
-        orig_start = line.setdefault('orig_start', line['start'])
-        orig_end = line.setdefault('orig_end', line['end'])
+        line.setdefault('orig_start', line['start'])
+        line.setdefault('orig_end', line['end'])
+        synth(i)
+
+    from .step045_fit_length import fit_lengths
+    fit = fit_lengths(folder, transcript, synth, measure, MIN_SPEED, MAX_SPEED)
+    with open(transcript_path, 'w', encoding='utf-8') as f:   # 先存一次重译结果，中途失败也不丢
+        json.dump(transcript, f, indent=2, ensure_ascii=False)
+
+    full_wav = np.zeros((0, ))
+    stats = []
+    for i, line in enumerate(transcript):
+        speaker = line['speaker']
+        output_path = os.path.join(output_folder, f'{str(i).zfill(4)}.wav')
+        orig_start, orig_end = line['orig_start'], line['orig_end']
         last_end = len(full_wav) / 24000
         if orig_start > last_end:
             full_wav = np.concatenate((full_wav, np.zeros((int((orig_start - last_end) * 24000), ))))
@@ -163,13 +183,16 @@ def generate_wavs(folder, force_bytedance=False):
             logger.info(f'第 {i} 句：原 {orig_start:.2f}-{orig_end:.2f}，配音 {line["start"]:.2f}-{line["end"]:.2f}'
                         f'（顺延 {shift:.2f}s）')
 
-    save_timing_report(folder, stats)
+    save_timing_report(folder, stats, fit)
     vocal_wav, sr = librosa.load(os.path.join(folder, 'audio_vocals.wav'), sr=24000)
     full_wav = full_wav / np.max(np.abs(full_wav)) * np.max(np.abs(vocal_wav))
     save_wav(full_wav, os.path.join(folder, 'audio_tts.wav'))
     with open(transcript_path, 'w', encoding='utf-8') as f:
         json.dump(transcript, f, indent=2, ensure_ascii=False)
-    
+    # 重译改了中文、配音改了时间：重新导出字幕供审校（并更新指纹，下次 --resume 不会误判为人工修改）
+    from .step035_subtitle_review import export_subtitles
+    export_subtitles(folder, force=True)
+
     instruments_wav, sr = librosa.load(os.path.join(folder, 'audio_instruments.wav'), sr=24000)
     len_full_wav = len(full_wav)
     len_instruments_wav = len(instruments_wav)

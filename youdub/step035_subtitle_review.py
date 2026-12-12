@@ -192,6 +192,10 @@ def save_translation(folder, rows):
         speaker = r.get('speaker') or (old[i].get('speaker') if i < len(old) and len(rows) == len(old)
                                         else _nearest(item, pool).get('speaker')) or 'SPEAKER_00'
         item.update(text=en or _nearest(item, pool).get('text', ''), speaker=speaker, translation=zh)
+        # 条数不变、时间没改：保留英文原句时间（配音变速的目标），否则以新时间为目标
+        if len(rows) == len(old) and 'orig_start' in old[i] and \
+                (round(old[i]['start'], 3), round(old[i]['end'], 3)) == (item['start'], item['end']):
+            item['orig_start'], item['orig_end'] = old[i]['orig_start'], old[i]['orig_end']
         new.append(item)
     new.sort(key=lambda x: x['start'])
 

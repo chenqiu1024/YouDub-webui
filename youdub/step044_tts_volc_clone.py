@@ -47,7 +47,8 @@ LANG_ZH, LANG_EN = 0, 1
 ZH_REF_SECONDS = 20
 
 # 可用的复刻音色槽位（控制台「声音复刻」页的 S_ 音色 ID），逗号分隔；视频目录里的 volc_speakers.json 优先
-SLOTS = [x.strip() for x in os.getenv('VOLC_CLONE_SLOTS', 'S_hA3YLVWn2,S_9quXLVWn2').split(',') if x.strip()]
+SLOTS = [x.strip() for x in os.getenv('VOLC_CLONE_SLOTS', 'S_hA3YLVWn2,S_9quXLVWn2,S_3jcXLVWn2,S_5kWWLVWn2,S_V8DWLVWn2,'
+                                            'S_LXjWLVWn2,S_NY3WLVWn2,S_PZNVLVWn2,S_Z8AVLVWn2,S_5elVLVWn2').split(',') if x.strip()]
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # 记录每个槽位当前训练的是哪个视频：槽位被别的视频重训后，回到旧视频重配时会自动重训
 SLOT_OWNER_FILE = os.path.join(ROOT, 'volc_slot_owner.json')
@@ -278,14 +279,17 @@ def _set_owner(slot, folder, speaker):
         json.dump(owner, f, indent=2, ensure_ascii=False)
 
 
-def train_folder(folder, speakers=None, zh_ref_folder=None, auto_zh=True):
+def train_folder(folder, speakers=None, zh_ref_folder=None, auto_zh=True, only=None, voices=None):
     """为目录里每个有槽位的说话人上传样本并训练，结果写入 volc_voices.json。
-    样本来源（按优先级）：zh_ref_folder 里已配好的中文；auto_zh 时现场用 CosyVoice 配候选句（默认）；都没有时用英文原声。"""
+    样本来源（按优先级）：zh_ref_folder 里已配好的中文；auto_zh 时现场用 CosyVoice 配候选句（默认）；都没有时用英文原声。
+    only：只训练这些说话人，其余沿用 voices 里已有的结果。"""
     speakers = speakers or load_speakers(folder)
-    voices = {}
+    voices = dict(voices or {})
     for speaker, speaker_id in speakers.items():
         if not speaker_id:
             voices[speaker] = None
+            continue
+        if only is not None and speaker not in only:
             continue
         t0 = time.time()
         ref, language = None, LANG_ZH
@@ -313,20 +317,28 @@ def train_folder(folder, speakers=None, zh_ref_folder=None, auto_zh=True):
         voices[speaker] = {'speaker_id': speaker_id, 'resource_id': resource_id_for(info), 'reference': ref,
                            'reference_seconds': round(t1 - t0, 1), 'train_seconds': round(time.time() - t1, 1)}
         logger.info(f'{speaker} 训练完成：{voices[speaker]}')
+        with open(os.path.join(folder, 'volc_voices.json'), 'w', encoding='utf-8') as f:   # 每训完一个就存，中断可续
+            json.dump(voices, f, indent=2, ensure_ascii=False)
     with open(os.path.join(folder, 'volc_voices.json'), 'w', encoding='utf-8') as f:
         json.dump(voices, f, indent=2, ensure_ascii=False)
     return voices
 
 
-def _stale(folder, voices):
-    """槽位后来被别的视频重训过，这个视频的 volc_voices.json 就失效了。"""
+def _needs_training(folder, speakers, voices):
+    """返回需要（重新）训练的说话人：有槽位但没训练过、槽位变了，或槽位后来被别的视频重训过。"""
     owner = _load_owner()
-    for spk, v in voices.items():
-        o = v and owner.get(v['speaker_id'])
-        if o and (o['folder'] != os.path.abspath(folder) or o['speaker'] != spk):
-            logger.warning(f'{v["speaker_id"]} 现在是 {o["folder"]} 的 {o["speaker"]}，重新训练')
-            return True
-    return False
+    todo = set()
+    for spk, slot in speakers.items():
+        if not slot:
+            continue
+        v = voices.get(spk)
+        o = owner.get(slot)
+        if not v or v.get('speaker_id') != slot:
+            todo.add(spk)
+        elif o and (o['folder'] != os.path.abspath(folder) or o['speaker'] != spk):
+            logger.warning(f'{slot} 现在是 {o["folder"]} 的 {o["speaker"]}，重新训练')
+            todo.add(spk)
+    return todo
 
 
 _voice_cache = {}
@@ -334,14 +346,16 @@ _voice_cache = {}
 
 def _voice_for(folder, speaker):
     if folder not in _voice_cache:
+        speakers = load_speakers(folder)
         path = os.path.join(folder, 'volc_voices.json')
-        voices = None
+        voices = {}
         if os.path.exists(path):
             with open(path, encoding='utf-8') as f:
                 voices = json.load(f)
-            if _stale(folder, voices):
-                voices = None
-        _voice_cache[folder] = voices if voices is not None else train_folder(folder)
+        todo = _needs_training(folder, speakers, voices)
+        if todo or set(speakers) - set(voices):
+            voices = train_folder(folder, speakers, only=todo, voices=voices)
+        _voice_cache[folder] = voices
     return _voice_cache[folder].get(speaker)
 
 

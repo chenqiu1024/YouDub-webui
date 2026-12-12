@@ -151,7 +151,7 @@ python subtitle_editor.py            # 浏览器打开 http://127.0.0.1:7861
 
 默认配音后端 `TTS_BACKEND=volc_clone`：用火山引擎「声音复刻」为每个说话人复刻音色再合成中文，配音步骤里全自动完成。为避免外国口音，训练样本不用英文原声，而是先用 CosyVoice 以原声克隆配出中文候选句，再用 Whisper 挑判为普通话置信度最高的约 20 秒去训练。槽位由 `VOLC_CLONE_SLOTS` 提供，按说话时长分配，不够的说话人改用 CosyVoice。
 
-配音对齐规则：每句裁掉首尾静音后变速到英文原句时长，倍速限制在 `TTS_MIN_SPEED`～`TTS_MAX_SPEED`（默认 0.7～1.3）；超出时不硬压，这句自然变长、后面的句子顺延。统计见视频目录的 `tts_timing.json`。完整流程、参数和实测对比见 [docs/volc_voice_clone.md](docs/volc_voice_clone.md)。
+配音对齐规则：每句裁掉首尾静音后变速到英文原句时长，倍速限制在 `TTS_MIN_SPEED`～`TTS_MAX_SPEED`（默认 0.9～1.1）。超出范围的句子先按估算的中文字数范围重新翻译、重新配音（最多 3 轮，`TTS_FIT_ROUNDS`）；仍超出的不硬压，这句自然变长、后面的句子顺延。统计见视频目录的 `tts_timing.json`。完整流程、参数和实测对比见 [docs/volc_voice_clone.md](docs/volc_voice_clone.md)。
 
 ### 4. 运行程序
 选择以下任一方式运行程序：
