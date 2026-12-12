@@ -125,28 +125,74 @@ def load_speakers(folder):
         return json.load(f)
 
 
-def build_zh_reference(zh_ref_folder, speaker, out_path, max_seconds=ZH_REF_SECONDS):
-    """从已配好中文的目录（translation.json + wavs/NNNN.wav）里拼出该说话人约 max_seconds 秒的中文样本。"""
+# 说话人在视频里的中文配音不足 ZH_REF_SECONDS 时，用 CosyVoice 以其音色补录这些句子当候选
+EXTRA_SENTENCES = [
+    '后来法医的报告出来了，证实了我们最担心的事情。', '这种案子，最初的四十八小时是最关键的。',
+    '我们一直没有放弃，因为我们欠她的家人一个交代。', '说实话，当时我们心里都很清楚，情况不太妙。',
+    '我们把周围几个街区都走访了一遍，每户人家都问过。', '我们到现场的时候，停车场里只剩下她那一辆车。',
+    '我们询问了商场里所有的店员，但没有人看到她离开。', '车钥匙还插在点火开关上，钱包和书包都放在座位上。',
+]
+_whisper = None
+
+
+def mandarin_score(path):
+    """Whisper 判定为普通话的置信度（0~1），用来衡量口音/声调是否地道。"""
+    global _whisper
+    if _whisper is None:
+        from faster_whisper import WhisperModel
+        _whisper = WhisperModel('large-v3', download_root='models/ASR/whisper', device='cpu', compute_type='int8')
+    _, info = _whisper.transcribe(path, beam_size=1)
+    return info.language_probability if info.language == 'zh' else 0.0
+
+
+def _cosyvoice_takes(zh_ref_folder, speaker, out_dir, takes=2):
+    from .step043_tts_cosyvoice import ensure_server, get_reference, URL
+    ref_wav, ref_text = get_reference(zh_ref_folder, speaker)
+    ensure_server()
+    paths = []
+    for i, text in enumerate(EXTRA_SENTENCES):
+        for k in range(takes):          # CosyVoice 每次采样不同，多录几遍挑最好的
+            path = os.path.abspath(os.path.join(out_dir, f'{speaker}_extra_{i}_{k}.wav'))
+            r = requests.post(f'{URL}/tts', json={'text': text, 'output_path': path, 'prompt_wav': os.path.abspath(ref_wav),
+                                                 'prompt_text': ref_text, 'speed': 1.0}, timeout=600).json()
+            if r.get('ok'):
+                paths.append(path)
+    return paths
+
+
+def build_zh_reference(zh_ref_folder, speaker, out_path, max_seconds=ZH_REF_SECONDS, min_score=0.9):
+    """拼出该说话人约 max_seconds 秒、发音最地道的中文样本。
+    候选 = 中文参考目录里该说话人的配音（translation.json + wavs/NNNN.wav）；不够时用 CosyVoice 补录。
+    按 mandarin_score 从高到低挑选，低于 min_score 的尽量不用（CosyVoice 偶尔也会带出原声口音）。"""
     import librosa
     from .utils import save_wav
     with open(os.path.join(zh_ref_folder, 'translation.json'), encoding='utf-8') as f:
         lines = json.load(f)
-    parts, total = [], 0.0
-    for i, line in enumerate(lines):
-        path = os.path.join(zh_ref_folder, 'wavs', f'{i:04d}.wav')
-        if line['speaker'] != speaker or not os.path.exists(path):
+    cands = [os.path.join(zh_ref_folder, 'wavs', f'{i:04d}.wav') for i, line in enumerate(lines)
+             if line['speaker'] == speaker and os.path.exists(os.path.join(zh_ref_folder, 'wavs', f'{i:04d}.wav'))]
+    if sum(librosa.get_duration(path=c) for c in cands) < max_seconds:
+        logger.info(f'{speaker} 中文配音不足 {max_seconds}s，用 CosyVoice 补录候选')
+        cands += _cosyvoice_takes(zh_ref_folder, speaker, os.path.dirname(out_path))
+    if not cands:
+        return None
+    scored = sorted(((mandarin_score(c), c) for c in cands), reverse=True)
+    parts, total, used, seen = [], 0.0, [], set()
+    for score, path in scored:
+        if total >= max_seconds or (score < min_score and total >= max_seconds / 2):
+            break
+        key = path.rsplit('_', 1)[0] if '_extra_' in path else path
+        if key in seen:                  # 同一句只取一遍，样本内容更丰富
             continue
+        seen.add(key)
         wav, _ = librosa.load(path, sr=SAMPLE_RATE)
+        wav, _ = librosa.effects.trim(wav, top_db=35)
         parts += [wav, np.zeros(int(0.3 * SAMPLE_RATE))]
         total += len(wav) / SAMPLE_RATE
-        if total >= max_seconds:
-            break
-    if not parts:
-        return None
+        used.append(f'{os.path.basename(path)}:{score:.2f}')
     wav = np.concatenate(parts)
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
     save_wav(wav * 0.9 / max(1e-4, np.abs(wav).max()), out_path)
-    logger.info(f'{speaker} 中文参考 {total:.1f}s <- {zh_ref_folder}')
+    logger.info(f'{speaker} 中文参考 {total:.1f}s：{", ".join(used)}')
     return out_path
 
 

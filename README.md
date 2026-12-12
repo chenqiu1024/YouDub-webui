@@ -147,6 +147,10 @@ python subtitle_editor.py            # 浏览器打开 http://127.0.0.1:7861
 
 每条视频的输入、中间产物、字幕样式和进度记录都放在同一个目录 `<root>/<作者>/<日期> <标题>/` 里，各步骤只通过这里的文件交接，因此可以从任意一步接着跑。某一步是否完成以产物文件是否存在为准，`youdub_status.json` 记录每一步的完成时间、耗时和参数。文件清单见 `youdub/workdir.py`。
 
+#### 火山引擎声音复刻配音
+
+`TTS_BACKEND=volc_clone` 用火山引擎「声音复刻」为每个说话人复刻音色再合成中文（要先用 CosyVoice 配一遍，拿中文配音做训练样本，否则会有外国口音）。完整流程、参数和实测对比见 [docs/volc_voice_clone.md](docs/volc_voice_clone.md)。
+
 ### 4. 运行程序
 选择以下任一方式运行程序：
 
