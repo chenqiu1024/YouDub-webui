@@ -21,6 +21,7 @@ import shutil
 from loguru import logger
 
 ROUNDS = int(os.getenv('TTS_FIT_ROUNDS', '3'))
+MIN_CHARS = int(os.getenv('TTS_FIT_MIN_CHARS', '4'))   # 极短的句子至少给这么多字，不再硬压
 CHUNK = int(os.getenv('TTS_FIT_CHUNK', '25'))
 _PUNCT = re.compile(r'[\s，。！？、；：,.!?;:“”"‘’\'（）()《》【】\[\]—…\-·~～]')
 
@@ -99,7 +100,9 @@ def retranslate(summary, lines, jobs):
             '要求：\n'
             '- 忠实于英文原意，不添加原文没有的信息；需要缩短时删去可省略的修饰和虚词、用更紧凑的说法，'
             '需要加长时用更完整自然的表达，不要硬凑无意义的字；\n'
-            '- 语法正确，口语自然，像中文母语者说的话；\n'
+            '- 语法正确，口语自然，像中文母语者说的话；再短的句子也要主谓完整、意思完整，不要省成电报体，'
+            '实在放不下时宁可略超字数上限；\n'
+            '- 加长时不要补出原文没有的人名、细节或重复的话；\n'
             '- 与上下文的人名、称谓、术语、语气保持一致，衔接通顺；\n'
             '- 只输出译文本身，不加引号或注释。\n\n'
             + '\n\n'.join(items) +
@@ -127,9 +130,12 @@ def fit_lengths(folder, lines, synth, measure, min_speed, max_speed):
     if os.path.exists(os.path.join(folder, 'summary.json')):
         with open(os.path.join(folder, 'summary.json'), encoding='utf-8') as f:
             summary = json.load(f)
-    target = [x['orig_end'] - x['orig_start'] for x in lines]
+    from .step040_tts import time_window, needed_speed
+    win = [time_window(lines, i) for i in range(len(lines))]
+    target = [w[0] for w in win]
+    avail = [w[1] for w in win]
     dur = [measure(i) for i in range(len(lines))]
-    need = [d / t if t > 0 else 1.0 for d, t in zip(dur, target)]
+    need = [needed_speed(dur[i], target[i], avail[i]) for i in range(len(lines))]
     # 每句的各版本：(偏差, 译文, 配音文件)
     best = {}
     out0 = [i for i in range(len(lines)) if miss(need[i], min_speed, max_speed) > 0]
@@ -152,11 +158,15 @@ def fit_lengths(folder, lines, synth, measure, min_speed, max_speed):
         for i in pending:
             c = count_chars(lines[i]['translation'])
             rate = c / dur[i] if dur[i] > 1.5 and c else rate_spk.get(lines[i]['speaker'], 4.5)
-            lo = max(1, math.ceil(rate * target[i] * min_speed))
-            hi = max(lo, math.floor(rate * target[i] * max_speed))
+            hi = max(min(MIN_CHARS, c), math.floor(rate * avail[i] * max_speed))
+            lo = min(hi, max(1, math.ceil(rate * target[i] * min_speed)))
+            if need[i] > max_speed and c <= MIN_CHARS:
+                continue                 # 已经够短了，不再硬压，交给变速和顺延
             jobs.append((i, lo, hi))
             best.setdefault(i, [(miss(need[i], min_speed, max_speed), lines[i]['translation'],
                                  os.path.join(wav_dir, f'{i:04d}.wav'))])
+        if not jobs:
+            break
         logger.info(f'第 {rnd} 轮重译 {len(jobs)} 句')
         new = retranslate(summary, lines, jobs)
         os.makedirs(att_dir, exist_ok=True)
@@ -180,7 +190,7 @@ def fit_lengths(folder, lines, synth, measure, min_speed, max_speed):
                 still.append(i)
                 continue
             dur[i] = measure(i)
-            need[i] = dur[i] / target[i] if target[i] > 0 else 1.0
+            need[i] = needed_speed(dur[i], target[i], avail[i])
             m = miss(need[i], min_speed, max_speed)
             best[i].append((m, new[i], wav))
             logger.info(f'[{i}] {lo}～{hi} 字 -> {count_chars(new[i])} 字，需 {need[i]:.2f}x：{new[i]}')
@@ -202,7 +212,8 @@ def fit_lengths(folder, lines, synth, measure, min_speed, max_speed):
             lines[i]['translation'] = t
             restored += 1
         lines[i]['fit_rounds'] = len(vers) - 1
-    final_out = sum(1 for i in best if min(v[0] for v in best[i]) > 0)
+    final_out = sum(1 for i in range(len(lines))
+                    if (min(v[0] for v in best[i]) if i in best else miss(need[i], min_speed, max_speed)) > 0)
     stats.update(retranslated=len(best), reverted_to_earlier=restored, final_out_of_range=final_out)
     logger.info(f'重译完成：{len(best)} 句参与，最终仍超出 {final_out} 句（{restored} 句采用了更早的版本）')
     return stats

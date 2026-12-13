@@ -61,6 +61,26 @@ def preprocess_text(text):
 MIN_SPEED = float(os.getenv('TTS_MIN_SPEED', '0.9'))
 MAX_SPEED = float(os.getenv('TTS_MAX_SPEED', '1.1'))
 SILENCE_PAD = 0.05   # 裁掉首尾静音后两端各留的秒数
+# 英文句子结束时间常偏早，后面还有停顿：配音可以延伸进到下一句开始前的空隙（最多 MAX_EXTEND 秒，并留 NEXT_GAP 秒间隔）
+MAX_EXTEND = float(os.getenv('TTS_MAX_EXTEND', '1.0'))
+NEXT_GAP = 0.1
+
+
+def time_window(lines, i):
+    """第 i 句可用的时长 (原句时长, 最长可用时长)。在 [原句时长, 最长可用时长] 之内的配音不用变速。"""
+    x = lines[i]
+    orig = x['orig_end'] - x['orig_start']
+    limit = x['orig_end'] + MAX_EXTEND
+    if i + 1 < len(lines):
+        limit = min(limit, lines[i + 1]['orig_start'] - NEXT_GAP)
+    return orig, max(orig, limit - x['orig_start'])
+
+
+def needed_speed(length, orig, avail):
+    """配音时长 length 放进窗口 [orig, avail] 需要的倍速：窗口内为 1，太长按 avail 算，太短按 orig 算。"""
+    if length <= 0 or orig <= 0:
+        return 1.0
+    return length / min(max(length, orig), avail)
 
 
 def trim_silence(wav, sample_rate, top_db=40, pad=SILENCE_PAD):
@@ -73,15 +93,16 @@ def trim_silence(wav, sample_rate, top_db=40, pad=SILENCE_PAD):
 
 
 def adjust_audio_length(wav_path, desired_length, sample_rate=24000,
-                        min_speed=MIN_SPEED, max_speed=MAX_SPEED):
-    """把一句配音尽量调到 desired_length 秒，倍速限制在 [min_speed, max_speed]。
+                        min_speed=MIN_SPEED, max_speed=MAX_SPEED, max_length=None):
+    """把一句配音尽量调到 desired_length 秒（给了 max_length 时，落在 [desired_length, max_length] 内即可），
+    倍速限制在 [min_speed, max_speed]。
     返回 (音频, 实际时长, 需要的倍速)；实际时长可能比 desired_length 长或短（需要的倍速超出范围时）。"""
     wav, sample_rate = librosa.load(wav_path, sr=sample_rate)
     wav = trim_silence(wav, sample_rate)
     current_length = len(wav) / sample_rate
     if current_length <= 0 or desired_length <= 0:
         return wav, current_length, 1.0
-    need = current_length / desired_length
+    need = needed_speed(current_length, desired_length, max_length or desired_length)
     speed = min(max(need, min_speed), max_speed)
     if abs(speed - 1) < 0.02:
         return wav, current_length, need
@@ -172,7 +193,8 @@ def generate_wavs(folder, force_bytedance=False):
         if orig_start > last_end:
             full_wav = np.concatenate((full_wav, np.zeros((int((orig_start - last_end) * 24000), ))))
         start = len(full_wav) / 24000          # 前一句超时则顺延到它结束
-        wav, length, need = adjust_audio_length(output_path, orig_end - orig_start)
+        orig, avail = time_window(transcript, i)
+        wav, length, need = adjust_audio_length(output_path, orig, max_length=avail)
         full_wav = np.concatenate((full_wav, wav))
         line['start'] = round(start, 3)
         line['end'] = round(start + length, 3)
