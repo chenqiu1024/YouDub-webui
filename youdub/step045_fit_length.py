@@ -138,9 +138,15 @@ def fit_lengths(folder, lines, synth, measure, min_speed, max_speed):
     need = [needed_speed(dur[i], target[i], avail[i]) for i in range(len(lines))]
     # 每句的各版本：(偏差, 译文, 配音文件)
     best = {}
-    out0 = [i for i in range(len(lines)) if miss(need[i], min_speed, max_speed) > 0]
-    stats = {'initial_out_of_range': len(out0), 'rounds': []}
-    logger.info(f'按 {min_speed}～{max_speed} 倍：{len(out0)}/{len(lines)} 句需要重译')
+    out_all = [i for i in range(len(lines)) if miss(need[i], min_speed, max_speed) > 0]
+    # 人工改过的句子（locked）和以前已经自动重译过的句子（fit_rounds）不再重译，超出部分交给变速和顺延
+    locked = [i for i in out_all if lines[i].get('locked')]
+    done = [i for i in out_all if 'fit_rounds' in lines[i] and not lines[i].get('locked')]
+    out0 = [i for i in out_all if i not in set(locked) | set(done)]
+    stats = {'initial_out_of_range': len(out_all), 'skipped_locked': len(locked), 'skipped_done': len(done),
+             'rounds': []}
+    logger.info(f'按 {min_speed}～{max_speed} 倍：{len(out_all)}/{len(lines)} 句超出范围，其中人工改过 {len(locked)} 句、'
+                f'以前重译过 {len(done)} 句不再重译，需要重译 {len(out0)} 句')
     if ROUNDS <= 0 or not out0:
         return stats
 

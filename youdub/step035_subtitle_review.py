@@ -28,6 +28,8 @@ ZH_SRT = 'subtitles_zh.srt'
 EN_SRT = 'subtitles_en.srt'
 STATE = '.subtitle_review.json'          # 记录上次导出/导入时 SRT 的指纹
 VIDEO_OUTPUTS = ['subtitles.srt', 'subtitles.ass', 'video.mp4']
+# translation.json 里随句子保留的记录：locked 人工改过、不再自动重译；fit_rounds / translation_first 自动重译的记录
+META_KEYS = ['locked', 'fit_rounds', 'translation_first']
 DOWNSTREAM = ['audio_tts.wav', 'audio_combined.wav'] + VIDEO_OUTPUTS   # wavs/ 由 _reuse_wavs 按句处理
 
 _TIME = re.compile(r'(\d+):(\d+):(\d+)[,.](\d+)\s*-->\s*(\d+):(\d+):(\d+)[,.](\d+)')
@@ -181,6 +183,7 @@ def save_translation(folder, rows):
             pool = json.load(f) or old
     except (OSError, ValueError):
         pass
+    old_by_zh = {(x.get('speaker'), x['translation'].strip()): x for x in old}
     new = []
     for i, r in enumerate(rows):
         zh, en = str(r.get('translation', '')).strip(), str(r.get('text', '')).strip()
@@ -193,9 +196,16 @@ def save_translation(folder, rows):
                                         else _nearest(item, pool).get('speaker')) or 'SPEAKER_00'
         item.update(text=en or _nearest(item, pool).get('text', ''), speaker=speaker, translation=zh)
         # 条数不变、时间没改：保留英文原句时间（配音变速的目标），否则以新时间为目标
-        if len(rows) == len(old) and 'orig_start' in old[i] and \
+        same_row = len(rows) == len(old)
+        if same_row and 'orig_start' in old[i] and \
                 (round(old[i]['start'], 3), round(old[i]['end'], 3)) == (item['start'], item['end']):
             item['orig_start'], item['orig_end'] = old[i]['orig_start'], old[i]['orig_end']
+        # 中文没变的句子沿用自动重译的记录；人工改过（或新增）的句子锁定，配音时不再按字数自动重译
+        src = old[i] if same_row and old[i]['translation'].strip() == zh else old_by_zh.get((speaker, zh))
+        if src:
+            item.update({k: src[k] for k in META_KEYS if k in src})
+        else:
+            item['locked'] = True
         new.append(item)
     new.sort(key=lambda x: x['start'])
 
