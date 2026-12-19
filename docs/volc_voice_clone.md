@@ -122,3 +122,7 @@ python run.py --folder "<视频目录>" --steps tts,synthesize
 ## 耗时（3 分 41 秒视频，25 句，两个说话人）
 
 训练每个音色 8~15 秒，配音 25 句约 35 秒，烧字幕出片约 53 秒；补录警探样本（CosyVoice 16 遍 + Whisper 打分）约 7 分钟。
+
+## 配音与背景声的音量比例
+
+配音轨的响度按“有声部分的 RMS”对齐到原片人声（`match_voice_level`，youdub/step040_tts.py），这样配音和伴奏的比例与原片一致。以前按峰值对齐，合成语音会比原人声响 6dB 左右，盖住片头音乐。想再轻一点或重一点，在 `.env` 里设 `TTS_VOICE_GAIN_DB`（单位 dB，默认 0，负数更轻）。已配好音的目录可以用 `remix(folder)` 只重做混音，再跑 `run.py --folder <目录> --steps synthesize,info`。

@@ -114,6 +114,42 @@ def adjust_audio_length(wav_path, desired_length, sample_rate=24000,
     os.remove(trimmed_path)
     return wav, len(wav) / sample_rate, need
 
+def _speech_rms(wav, sr=24000, floor_db=-45.0):
+    """只统计有声帧（高于 floor_db）的均方根，避免停顿多少影响响度估计。"""
+    n = sr // 20
+    frames = wav[:len(wav) // n * n].reshape(-1, n)
+    rms = np.sqrt(np.mean(frames.astype(np.float64) ** 2, axis=1))
+    active = rms[rms > 10 ** (floor_db / 20)]
+    return float(np.sqrt(np.mean(active ** 2))) if len(active) else 0.0
+
+
+def match_voice_level(tts_wav, vocal_wav):
+    """把配音的响度（有声部分的 RMS）对齐到原片人声，使配音与伴奏的比例和原片一致。
+
+    以前按峰值对齐：合成语音的峰均比低，同样峰值下比原人声响 6dB 左右，盖住了片头音乐等背景声。
+    TTS_VOICE_GAIN_DB 可在此基础上再微调（默认 0，负数更轻）。"""
+    ref, cur = _speech_rms(vocal_wav), _speech_rms(tts_wav)
+    if ref <= 0 or cur <= 0:
+        return tts_wav / max(1e-6, np.max(np.abs(tts_wav))) * np.max(np.abs(vocal_wav))
+    gain = ref / cur * 10 ** (float(os.getenv('TTS_VOICE_GAIN_DB', '0')) / 20)
+    logger.info(f'配音响度对齐原人声：增益 {20 * np.log10(gain):.1f} dB')
+    return tts_wav * gain
+
+
+def remix(folder):
+    """不重新配音，只按当前响度规则重做 audio_tts.wav / audio_combined.wav（之后需重跑 synthesize）。"""
+    tts_wav, _ = librosa.load(os.path.join(folder, 'audio_tts.wav'), sr=24000)
+    vocal_wav, _ = librosa.load(os.path.join(folder, 'audio_vocals.wav'), sr=24000)
+    instruments_wav, _ = librosa.load(os.path.join(folder, 'audio_instruments.wav'), sr=24000)
+    tts_wav = match_voice_level(tts_wav, vocal_wav)
+    n = max(len(tts_wav), len(instruments_wav))
+    tts_wav = np.pad(tts_wav, (0, n - len(tts_wav)))
+    instruments_wav = np.pad(instruments_wav, (0, n - len(instruments_wav)))
+    save_wav(tts_wav, os.path.join(folder, 'audio_tts.wav'))
+    save_wav_norm(tts_wav + instruments_wav, os.path.join(folder, 'audio_combined.wav'))
+    logger.info(f'已重新混音 {folder}')
+
+
 def save_timing_report(folder, stats, fit=None):
     """变速统计写入 tts_timing.json：多少句需要的倍速超出 [MIN_SPEED, MAX_SPEED]、顺延了多少。"""
     fast = [x for x in stats if x['need'] > MAX_SPEED]
@@ -207,7 +243,7 @@ def generate_wavs(folder, force_bytedance=False):
 
     save_timing_report(folder, stats, fit)
     vocal_wav, sr = librosa.load(os.path.join(folder, 'audio_vocals.wav'), sr=24000)
-    full_wav = full_wav / np.max(np.abs(full_wav)) * np.max(np.abs(vocal_wav))
+    full_wav = match_voice_level(full_wav, vocal_wav)
     save_wav(full_wav, os.path.join(folder, 'audio_tts.wav'))
     with open(transcript_path, 'w', encoding='utf-8') as f:
         json.dump(transcript, f, indent=2, ensure_ascii=False)
